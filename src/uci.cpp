@@ -13,16 +13,18 @@
  *   uci, isready, ucinewgame, quit
  *   position [startpos | fen <fen>] [moves <move>...]
  *   go [wtime <ms>] [btime <ms>] [winc <ms>] [binc <ms>] [movestogo <n>]
- *      [movetime <ms>] [depth <n>] [infinite]
+ *      [movetime <ms>] [depth <n>] [nodes <n>] [infinite]
  *   go perft <depth>
  *   stop
- *   setoption name <Hash | Threads | Move Overhead | Clear Hash> [value <v>]
+ *   setoption name <Hash | Threads | Move Overhead | Clear Hash |
+ *                   UCI_LimitStrength | UCI_Elo> [value <v>]
  *   d (not UCI, prints the board)
  *   bench [depth] (not UCI, see search.h)
  */
 
 #include "uci.h"
 #include "board.h"
+#include "eval.h"
 #include "makemove.h"
 #include "movegen.h"
 #include "perft.h"
@@ -31,6 +33,8 @@
 #include "version.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <iostream>
 #include <sstream>
@@ -45,6 +49,30 @@ static std::thread search_thread;
  * more than a local GUI.
  */
 static int64_t move_overhead = 50;
+
+/*
+ * Playing strength
+ *
+ * With UCI_LimitStrength on, UCI_Elo sets two handicaps: a node limit per
+ * move, so the engine sees less, and noise in the evaluation, so it
+ * misjudges positions like a weaker player. The mapping from Elo to the
+ * two values is a first guess, to calibrate with matches against an
+ * engine of known strength.
+ */
+static bool limit_strength = false;
+static int  uci_elo = 1500;
+
+#define MIN_ELO 800
+#define MAX_ELO 2400
+
+static int64_t elo_node_limit() {
+	// 200 nodes at 800, doubling every 170 Elo: about 135k nodes at 2400
+	return (int64_t)(200.0 * std::pow(2.0, (uci_elo - MIN_ELO) / 170.0));
+}
+
+static void apply_strength() {
+	eval_noise = limit_strength ? (MAX_ELO - uci_elo) / 7 : 0;
+}
 
 static void stop_and_wait() {
 	stop_search = true;
@@ -140,6 +168,7 @@ static void uci_go(std::istringstream &in) {
 		else if (token == "movestogo") in >> movestogo;
 		else if (token == "movetime")  in >> movetime;
 		else if (token == "depth")     in >> limits.depth;
+		else if (token == "nodes")     in >> limits.nodes;
 		else if (token == "perft") {
 			int depth = 1;
 			in >> depth;
@@ -156,6 +185,12 @@ static void uci_go(std::istringstream &in) {
 	else if (time_left >= 0)
 		limits.time_ms = time_for_move(time_left, inc, movestogo);
 	// otherwise: no time limit ("infinite" or depth only)
+
+	if (limit_strength) {
+		int64_t cap = elo_node_limit();
+		if (limits.nodes < 0 || limits.nodes > cap)
+			limits.nodes = cap;
+	}
 
 	search_thread = std::thread(search_position, limits);
 }
@@ -175,6 +210,11 @@ static void uci_setoption(std::istringstream &in) {
 		move_overhead = std::max(0, std::stoi(value));
 	else if (name == "Clear Hash")
 		tt_clear();
+	else if (name == "UCI_LimitStrength" && !value.empty())
+		limit_strength = (value == "true");
+	else if (name == "UCI_Elo" && !value.empty())
+		uci_elo = std::max(MIN_ELO, std::min(MAX_ELO, std::stoi(value)));
+	apply_strength();
 	// Threads: only 1 for now, the option exists because GUIs and
 	// testing tools set it
 }
@@ -199,12 +239,17 @@ void uci_loop() {
 			printf("option name Threads type spin default 1 min 1 max 1\n");
 			printf("option name Move Overhead type spin default 50 min 0 max 5000\n");
 			printf("option name Clear Hash type button\n");
+			printf("option name UCI_LimitStrength type check default false\n");
+			printf("option name UCI_Elo type spin default %d min %d max %d\n",
+				1500, MIN_ELO, MAX_ELO);
 			printf("uciok\n");
 		} else if (cmd == "isready") {
 			printf("readyok\n");
 		} else if (cmd == "ucinewgame") {
 			stop_and_wait();
 			tt_clear();
+			// a new noise pattern for every game, so games differ
+			eval_noise_seed = std::chrono::steady_clock::now().time_since_epoch().count();
 			parse_fen(START_FEN);
 		} else if (cmd == "setoption") {
 			stop_and_wait();

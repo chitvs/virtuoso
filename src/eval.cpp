@@ -162,6 +162,16 @@ static bool is_passed(int sq, int c) {
 	return true;
 }
 
+int      eval_noise = 0;
+uint64_t eval_noise_seed = 0;
+
+// offset for white in [-eval_noise, eval_noise], from the position key
+static int noise_for_white() {
+	uint64_t x = (hash_key ^ eval_noise_seed) * 0x9E3779B97F4A7C15ULL;
+	x ^= x >> 29;
+	return (int)(x % (uint64_t)(2 * eval_noise + 1)) - eval_noise;
+}
+
 int evaluate() {
 	int mg[2] = { 0, 0 };
 	int eg[2] = { 0, 0 };
@@ -258,5 +268,10 @@ int evaluate() {
 
 	int mg_score = mg[side] - mg[side ^ 1];
 	int eg_score = eg[side] - eg[side ^ 1];
-	return (mg_score * phase + eg_score * (MAX_PHASE - phase)) / MAX_PHASE;
+	int score = (mg_score * phase + eg_score * (MAX_PHASE - phase)) / MAX_PHASE;
+
+	if (eval_noise > 0)
+		score += (side == WHITE) ? noise_for_white() : -noise_for_white();
+
+	return score;
 }

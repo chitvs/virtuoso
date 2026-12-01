@@ -23,11 +23,13 @@
  * depth:   maximum depth, MAX_PLY - 1 if there is no limit
  * time_ms: time available for this move, -1 if there is no limit
  * quiet:   print nothing, used by bench
+ * nodes:   maximum number of nodes, -1 if there is no limit
  */
 struct SearchLimits {
 	int     depth   = MAX_PLY - 1;
 	int64_t time_ms = -1;
 	bool    quiet   = false; // print nothing, used by bench
+	int64_t nodes   = -1;    // stop after this many nodes, -1 if no limit
 };
 
 /*

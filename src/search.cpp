@@ -95,8 +95,12 @@ static int64_t elapsed_ms() {
  * Checking the clock is slow compared to searching a node, so we only
  * do it every 2048 nodes.
  */
+static int64_t node_limit; // -1 if none
+
 static void check_time() {
 	if ((nodes & 2047) == 0 && time_limit >= 0 && elapsed_ms() >= time_limit)
+		stop_search = true;
+	if (node_limit >= 0 && (int64_t)nodes >= node_limit)
 		stop_search = true;
 }
 
@@ -518,6 +522,7 @@ static Move first_legal_move() {
 Move search_position(const SearchLimits &limits) {
 	start_time = std::chrono::steady_clock::now();
 	time_limit = limits.time_ms;
+	node_limit = limits.nodes;
 	quiet      = limits.quiet;
 	stop_search = false;
 
