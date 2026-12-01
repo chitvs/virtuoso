@@ -209,7 +209,7 @@ void uci_loop() {
 			print_board();
 		} else if (cmd == "bench") {
 			stop_and_wait();
-			int depth = 8;
+			int depth = 11;
 			in >> depth;
 			bench(depth);
 			parse_fen(START_FEN);

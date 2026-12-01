@@ -18,3 +18,10 @@ bool make_move(Move m);
 
 // take back the last move played with make_move
 void unmake_move();
+
+/*
+ * Null move: pass the turn without moving, used by null move pruning
+ * in the search. Never call it while in check.
+ */
+void make_null_move();
+void unmake_null_move();

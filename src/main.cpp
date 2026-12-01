@@ -38,7 +38,7 @@ int main(int argc, char **argv) {
 		return perft_test() ? 0 : 1;
 
 	if (strcmp(cmd, "bench") == 0) {
-		bench(argc > 2 ? atoi(argv[2]) : 8);
+		bench(argc > 2 ? atoi(argv[2]) : 11);
 		return 0;
 	}
 

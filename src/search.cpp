@@ -18,6 +18,21 @@
  * is quiet, otherwise we would evaluate in the middle of an exchange
  * (horizon effect).
  *
+ * PVS (principal variation search): with good move ordering the first
+ * move is usually the best, so the other moves are searched with a null
+ * window (alpha, alpha + 1) that only proves they are not better, which
+ * is much cheaper. If one turns out better, it is searched again with
+ * the full window.
+ *
+ * Null move pruning: if we pass the turn and a reduced search still
+ * scores >= beta, the position is so good that a real move would cut
+ * too, so we cut right away. It fails in zugzwang, which is why we skip
+ * it when only pawns are left.
+ *
+ * Late move reductions: quiet moves late in the ordered list rarely turn
+ * out best, so they are searched less deep. If one surprises us, it is
+ * searched again at full depth.
+ *
  * Iterative deepening: search depth 1, then 2, then 3... The best line
  * of each iteration is searched first in the next one, so the total is
  * usually faster than a direct search at the final depth. It also gives
@@ -29,6 +44,11 @@
  *             https://chessprogramming.org/Quiescence_Search
  *             https://chessprogramming.org/Iterative_Deepening
  *             https://chessprogramming.org/Triangular_PV-Table
+ *             https://chessprogramming.org/Principal_Variation_Search
+ *             https://chessprogramming.org/Null_Move_Pruning
+ *             https://chessprogramming.org/Late_Move_Reductions
+ *             https://chessprogramming.org/Killer_Heuristic
+ *             https://chessprogramming.org/History_Heuristic
  */
 
 #include "search.h"
@@ -38,9 +58,12 @@
 #include "movegen.h"
 #include "tt.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cinttypes>
 #include <cstdio>
+#include <cstring>
 
 std::atomic<bool> stop_search(false);
 
@@ -79,13 +102,41 @@ static Move prev_pv[MAX_PLY];
 static int  prev_pv_length;
 
 /*
+ * Killer moves: for each ply, the last two quiet moves that caused a
+ * beta cutoff. A move that refuted one position often refutes its
+ * siblings too.
+ *
+ * History: for each side, from square and to square, how often (and how
+ * deep) that quiet move caused a cutoff anywhere in the tree.
+ */
+static Move killers[MAX_PLY][2];
+static int  quiet_history[2][64][64];
+
+static void update_quiet_stats(Move m, int depth) {
+	if (killers[ply][0] != m) {
+		killers[ply][1] = killers[ply][0];
+		killers[ply][0] = m;
+	}
+
+	int &h = quiet_history[side][move_from(m)][move_to(m)];
+	h += depth * depth;
+
+	// keep history scores below the killer scores
+	if (h > 50000)
+		for (auto &a : quiet_history)
+			for (auto &b : a)
+				for (int &v : b)
+					v /= 2;
+}
+
+/*
  * Move ordering
  *
- * Every move gets a score and the loop always picks the highest one left.
- * The previous best line comes first, then the transposition table move,
- * then captures ordered by MVV-LVA
- * (most valuable victim, least valuable attacker: pawn takes queen
- * before queen takes pawn), then promotions, then quiet moves.
+ * Every move gets a score and the loop always picks the highest one left:
+ * the previous best line, the transposition table move, captures by
+ * MVV-LVA (most valuable victim, least valuable attacker: pawn takes
+ * queen before queen takes pawn), promotions, killer moves, and finally
+ * the other quiet moves by their history score.
  */
 static int score_move(Move m, Move pv_move, Move tt_move) {
 	if (m == pv_move)
@@ -93,19 +144,22 @@ static int score_move(Move m, Move pv_move, Move tt_move) {
 	if (m == tt_move)
 		return 1500000;
 
-	int score = 0;
-
 	if (is_capture(m)) {
 		int attacker = type_of(board[move_from(m)]);
 		int victim   = (move_flags(m) == EP_CAPTURE) ? PAWN
 		                                             : type_of(board[move_to(m)]);
-		score += 100000 + 10 * piece_value[victim] - piece_value[attacker];
+		return 1000000 + 10 * piece_value[victim] - piece_value[attacker];
 	}
 
 	if (is_promotion(m))
-		score += 50000 + piece_value[promotion_type(m)];
+		return 900000 + piece_value[promotion_type(m)];
 
-	return score;
+	if (m == killers[ply][0])
+		return 800000;
+	if (m == killers[ply][1])
+		return 700000;
+
+	return quiet_history[side][move_from(m)][move_to(m)];
 }
 
 static void score_moves(const MoveList &list, int *scores, Move pv_move, Move tt_move) {
@@ -181,15 +235,44 @@ static int quiescence(int alpha, int beta) {
 }
 
 /*
+ * Late move reduction table: reduce more the deeper we are and the later
+ * the move comes in the list. The logarithmic formula is the usual one.
+ */
+static int lmr_table[64][256];
+
+static void init_lmr() {
+	for (int d = 1; d < 64; d++)
+		for (int m = 1; m < 256; m++)
+			lmr_table[d][m] = (int)(0.75 + std::log(d) * std::log(m) / 2.25);
+}
+
+// null move pruning is unsafe without pieces: pawn endgames are full of zugzwang
+static bool has_non_pawn_material(int c) {
+	for (int sq = 0; sq < 64; sq++) {
+		int p = board[sq];
+		if (p != EMPTY && color_of(p) == c && type_of(p) != PAWN && type_of(p) != KING)
+			return true;
+	}
+	return false;
+}
+
+/*
  * on_pv is true while we are following the previous best line from the
  * root: only then its move at this ply is meaningful for ordering.
+ * allow_null is false right after a null move, two in a row would just
+ * give the turn back.
  */
-static int negamax(int depth, int alpha, int beta, bool on_pv) {
+static int negamax(int depth, int alpha, int beta, bool on_pv, bool allow_null) {
 	pv_length[ply] = ply;
 
 	// draw by 50 move rule or repetition
 	if (ply > 0 && (halfmove >= 100 || is_repetition()))
 		return 0;
+
+	// check extension: never drop into quiescence while in check
+	bool check = in_check(side);
+	if (check)
+		depth++;
 
 	if (depth <= 0)
 		return quiescence(alpha, beta);
@@ -203,18 +286,21 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 	if (stop_search)
 		return 0;
 
+	// a null window means this node only has to prove a bound: it is not
+	// on the main line and the pruning techniques below are safe here
+	bool pv_node = beta - alpha > 1;
+
 	/*
 	 * Transposition table: if this position was already searched at
 	 * least as deep, its score may be enough to answer right away.
-	 * We skip this on the previous best line, so the printed PV stays
-	 * complete, and at the root, where we need a move and not a score.
+	 * Not on PV nodes, so the printed PV stays complete.
 	 */
 	Move tt_move = NO_MOVE;
 	const TTEntry *tte = tt_probe(hash_key);
 	if (tte) {
 		tt_move = tte->move;
 
-		if (ply > 0 && !on_pv && tte->depth >= depth) {
+		if (ply > 0 && !pv_node && tte->depth >= depth) {
 			int s = score_from_tt(tte->score, ply);
 			if (tte->flag == TT_EXACT)
 				return s;
@@ -225,14 +311,25 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 		}
 	}
 
-	int  orig_depth = depth;
+	// null move pruning
+	if (!pv_node && !check && allow_null && depth >= 3 &&
+	    has_non_pawn_material(side) && evaluate() >= beta) {
+		int r = 3 + depth / 6;
+
+		make_null_move();
+		ply++;
+		int score = -negamax(depth - 1 - r, -beta, -beta + 1, false, false);
+		ply--;
+		unmake_null_move();
+
+		if (stop_search)
+			return 0;
+		if (score >= beta)
+			return beta;
+	}
+
 	int  orig_alpha = alpha;
 	Move best_move  = NO_MOVE;
-
-	// check extension: never stop the search while in check
-	bool check = in_check(side);
-	if (check)
-		depth++;
 
 	MoveList list;
 	generate_moves(list);
@@ -246,12 +343,41 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 		pick_move(list, scores, i);
 		Move m = list.moves[i];
 
+		bool quiet_move = !is_capture(m) && !is_promotion(m);
+		bool killer     = (m == killers[ply][0] || m == killers[ply][1]);
+
 		if (!make_move(m))
 			continue;
 		legal++;
 
+		bool gives_check = in_check(side);
+
 		ply++;
-		int score = -negamax(depth - 1, -beta, -alpha, m == pv_move);
+		int score;
+		if (legal == 1) {
+			// first move: full window, it is our best guess for the best move
+			score = -negamax(depth - 1, -beta, -alpha, m == pv_move, true);
+		} else {
+			// late move reduction for quiet moves that are unlikely to be best
+			int r = 0;
+			if (depth >= 3 && legal > 3 && quiet_move && !killer && !check && !gives_check) {
+				r = lmr_table[std::min(depth, 63)][std::min(legal, 255)];
+				if (pv_node)
+					r--;
+				r = std::max(0, std::min(r, depth - 2));
+			}
+
+			// null window: only prove the move is not better than alpha
+			score = -negamax(depth - 1 - r, -alpha - 1, -alpha, false, true);
+
+			// it beat alpha at reduced depth: check again at full depth
+			if (score > alpha && r > 0)
+				score = -negamax(depth - 1, -alpha - 1, -alpha, false, true);
+
+			// it really is better: get its exact score with the full window
+			if (score > alpha && score < beta)
+				score = -negamax(depth - 1, -beta, -alpha, false, true);
+		}
 		ply--;
 		unmake_move();
 
@@ -259,7 +385,9 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 			return 0;
 
 		if (score >= beta) {
-			tt_store(hash_key, orig_depth, beta, TT_LOWER, m, ply);
+			if (quiet_move)
+				update_quiet_stats(m, depth);
+			tt_store(hash_key, depth, beta, TT_LOWER, m, ply);
 			return beta;
 		}
 
@@ -280,7 +408,7 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 	if (legal == 0)
 		return check ? -MATE + ply : 0;
 
-	tt_store(hash_key, orig_depth, alpha,
+	tt_store(hash_key, depth, alpha,
 		alpha > orig_alpha ? TT_EXACT : TT_UPPER, best_move, ply);
 
 	return alpha;
@@ -339,6 +467,15 @@ Move search_position(const SearchLimits &limits) {
 	ply = 0;
 	prev_pv_length = 0;
 
+	static bool lmr_ready = false;
+	if (!lmr_ready) {
+		init_lmr();
+		lmr_ready = true;
+	}
+
+	memset(killers, 0, sizeof(killers));
+	memset(quiet_history, 0, sizeof(quiet_history));
+
 	// something to play even if we are stopped before depth 1 finishes
 	Move best = first_legal_move();
 
@@ -349,7 +486,7 @@ Move search_position(const SearchLimits &limits) {
 		depth = MAX_PLY - 1;
 
 	for (int d = 1; d <= depth && best != NO_MOVE; d++) {
-		int score = negamax(d, -INF, INF, true);
+		int score = negamax(d, -INF, INF, true, false);
 
 		// an interrupted iteration is incomplete, keep the previous result
 		if (stop_search)

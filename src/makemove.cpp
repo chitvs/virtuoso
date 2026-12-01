@@ -120,6 +120,36 @@ bool make_move(Move m) {
 	return true;
 }
 
+void make_null_move() {
+	Undo &u    = history[hist_ply++];
+	u.move     = NO_MOVE;
+	u.captured = EMPTY;
+	u.castling = castling;
+	u.ep       = ep;
+	u.halfmove = halfmove;
+	u.hash     = hash_key;
+
+	if (ep != NO_SQ)
+		hash_key ^= ep_keys[file_of(ep)];
+	ep = NO_SQ;
+
+	// a null move is not a real move: positions before it must not
+	// count as repetitions of positions after it
+	halfmove = 0;
+
+	side ^= 1;
+	hash_key ^= side_key;
+}
+
+void unmake_null_move() {
+	Undo &u = history[--hist_ply];
+
+	side ^= 1;
+	ep       = u.ep;
+	halfmove = u.halfmove;
+	hash_key = u.hash;
+}
+
 void unmake_move() {
 	Undo &u = history[--hist_ply];
 
