@@ -2,5 +2,6 @@
 resources.md
 todo.md
 
-# executable
+# build output
+build/
 virtuoso
