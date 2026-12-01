@@ -10,7 +10,7 @@ DEP = $(OBJ:.o=.d)
 
 BIN = virtuoso
 
-.PHONY: all debug run clean
+.PHONY: all debug run test clean
 
 all: $(BIN)
 
@@ -28,6 +28,9 @@ build:
 # slow build with sanitizers, useful to catch out of bounds and similar bugs
 debug: CXXFLAGS = $(DEBUGFLAGS)
 debug: clean $(BIN)
+
+test: $(BIN)
+	./$(BIN) test
 
 run: $(BIN)
 	./$(BIN)

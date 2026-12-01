@@ -40,6 +40,11 @@ int ep;
 int halfmove;
 int fullmove;
 
+int king_sq[2];
+
+Undo history[MAX_GAME_PLY];
+int  hist_ply;
+
 const char piece_char[] = "PpRrNnBbKkQq.";
 
 void square_name(int sq, char *buf) {
@@ -108,6 +113,15 @@ void parse_fen(const char *fen) {
 	halfmove = 0;
 	fullmove = 1;
 	sscanf(fen, "%d %d", &halfmove, &fullmove);
+
+	// find the kings
+	king_sq[WHITE] = king_sq[BLACK] = NO_SQ;
+	for (int s = 0; s < 64; s++) {
+		if (board[s] == WK) king_sq[WHITE] = s;
+		if (board[s] == BK) king_sq[BLACK] = s;
+	}
+
+	hist_ply = 0;
 }
 
 /*

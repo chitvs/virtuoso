@@ -16,17 +16,24 @@ Then:
 make          # optimized build
 make debug    # debug build with address and undefined behaviour sanitizers
 make run      # build and run
+make test     # build and run the perft test suite
 make clean    # remove the build output
 ```
 
-Run it with an optional FEN:
+Usage:
 
 ```sh
-./virtuoso "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+./virtuoso                          # print the starting position
+./virtuoso "<fen>"                  # print a position
+./virtuoso perft <depth> ["<fen>"]  # perft divide on a position
+./virtuoso test                     # perft test suite
 ```
 
 ## Source layout
 
 - `src/board.h`, `src/board.cpp`: board representation (8x8 array), game state, FEN parsing, printing
 - `src/move.h`, `src/move.cpp`: 16 bit move encoding and move list
+- `src/movegen.h`, `src/movegen.cpp`: pseudo legal move generation and attack detection
+- `src/makemove.h`, `src/makemove.cpp`: make and unmake moves
+- `src/perft.h`, `src/perft.cpp`: perft, perft divide and the test suite
 - `src/main.cpp`: entry point

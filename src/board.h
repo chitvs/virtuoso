@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 /*
  * Pieces
  *
@@ -78,6 +80,29 @@ extern int ep;       // en passant square, NO_SQ if none
 extern int halfmove; // 50 move rule counter
 extern int fullmove; // full move number
 
+// king position for each color, so we don't search the board for it
+// every time we need to know if a king is in check
+extern int king_sq[2];
+
+/*
+ * Undo information
+ *
+ * make_move saves here everything that cannot be recomputed from the
+ * move itself, so unmake_move can restore the previous position.
+ */
+struct Undo {
+	uint16_t move;
+	int      captured; // captured piece, EMPTY if none
+	int      castling;
+	int      ep;
+	int      halfmove;
+};
+
+#define MAX_GAME_PLY 1024
+
+extern Undo history[MAX_GAME_PLY];
+extern int  hist_ply; // number of moves made since parse_fen
+
 // characters used to print each piece, indexed by Piece
 extern const char piece_char[];
 
@@ -93,6 +118,13 @@ inline bool is_empty(int sq) { return board[sq] == EMPTY; }
 inline int file_of(int sq) { return sq & 7; }
 inline int rank_of(int sq) { return 7 - (sq >> 3); }
 inline int make_square(int file, int rank) { return (7 - rank) * 8 + file; }
+
+// like make_square, but returns NO_SQ when file or rank fall off the board
+inline int square_at(int file, int rank) {
+	if (file < 0 || file > 7 || rank < 0 || rank > 7)
+		return NO_SQ;
+	return make_square(file, rank);
+}
 
 /*
  * Functions

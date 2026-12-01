@@ -41,7 +41,7 @@ enum MoveFlag {
 
 const Move NO_MOVE = 0; // a8 to a8, never a real move
 
-inline Move make_move(int from, int to, int flags) {
+inline Move encode_move(int from, int to, int flags) {
 	return (Move)(from | (to << 6) | (flags << 12));
 }
 
