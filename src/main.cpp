@@ -10,12 +10,14 @@
  *   ./virtuoso go <depth> ["<fen>"]    search a position and print the best move
  *   ./virtuoso test                    run the perft test suite
  *   ./virtuoso bench [depth]           search a fixed set of positions
+ *   ./virtuoso version                 print name and version
  */
 
 #include "board.h"
 #include "perft.h"
 #include "search.h"
 #include "uci.h"
+#include "version.h"
 #include "tt.h"
 #include "zobrist.h"
 
@@ -36,6 +38,11 @@ int main(int argc, char **argv) {
 
 	if (strcmp(cmd, "test") == 0)
 		return perft_test() ? 0 : 1;
+
+	if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
+		printf("%s %s\n", ENGINE_NAME, ENGINE_VERSION);
+		return 0;
+	}
 
 	if (strcmp(cmd, "bench") == 0) {
 		bench(argc > 2 ? atoi(argv[2]) : 11);

@@ -11,7 +11,9 @@ SRC = $(wildcard src/*.cpp)
 OBJ = $(SRC:src/%.cpp=build/%.o)
 DEP = $(OBJ:.o=.d)
 
-BIN = virtuoso
+# testing tools such as OpenBench build with `make EXE=<name>`
+EXE ?= virtuoso
+BIN = $(EXE)
 
 .PHONY: all debug run test clean
 

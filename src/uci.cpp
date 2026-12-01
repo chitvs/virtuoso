@@ -16,7 +16,7 @@
  *      [movetime <ms>] [depth <n>] [infinite]
  *   go perft <depth>
  *   stop
- *   setoption name Hash value <mb>
+ *   setoption name <Hash | Threads | Move Overhead | Clear Hash> [value <v>]
  *   d (not UCI, prints the board)
  *   bench [depth] (not UCI, see search.h)
  */
@@ -28,6 +28,7 @@
 #include "perft.h"
 #include "search.h"
 #include "tt.h"
+#include "version.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -37,6 +38,13 @@
 #include <thread>
 
 static std::thread search_thread;
+
+/*
+ * Move Overhead: milliseconds kept aside on every move for the delay
+ * between the engine and the GUI or server. Online play (Lichess) needs
+ * more than a local GUI.
+ */
+static int64_t move_overhead = 50;
 
 static void stop_and_wait() {
 	stop_search = true;
@@ -108,13 +116,11 @@ static void uci_position(std::istringstream &in) {
  * time because of it.
  */
 static int64_t time_for_move(int64_t time_left, int64_t inc, int movestogo) {
-	const int64_t overhead = 50;
-
 	if (movestogo <= 0)
 		movestogo = 30;
 
 	int64_t t = time_left / movestogo + inc * 3 / 4;
-	t = std::min(t, time_left - overhead);
+	t = std::min(t, time_left - move_overhead);
 	return std::max<int64_t>(t, 10);
 }
 
@@ -146,7 +152,7 @@ static void uci_go(std::istringstream &in) {
 	int64_t inc       = (side == WHITE) ? winc  : binc;
 
 	if (movetime >= 0)
-		limits.time_ms = std::max<int64_t>(movetime - 50, 1);
+		limits.time_ms = std::max<int64_t>(movetime - move_overhead, 1);
 	else if (time_left >= 0)
 		limits.time_ms = time_for_move(time_left, inc, movestogo);
 	// otherwise: no time limit ("infinite" or depth only)
@@ -165,6 +171,12 @@ static void uci_setoption(std::istringstream &in) {
 
 	if (name == "Hash" && !value.empty())
 		tt_resize(std::stoi(value));
+	else if (name == "Move Overhead" && !value.empty())
+		move_overhead = std::max(0, std::stoi(value));
+	else if (name == "Clear Hash")
+		tt_clear();
+	// Threads: only 1 for now, the option exists because GUIs and
+	// testing tools set it
 }
 
 void uci_loop() {
@@ -181,9 +193,12 @@ void uci_loop() {
 		in >> cmd;
 
 		if (cmd == "uci") {
-			printf("id name virtuoso\n");
-			printf("id author Alessandro Chitarrini\n");
+			printf("id name %s %s\n", ENGINE_NAME, ENGINE_VERSION);
+			printf("id author %s\n", ENGINE_AUTHOR);
 			printf("option name Hash type spin default 64 min 1 max 4096\n");
+			printf("option name Threads type spin default 1 min 1 max 1\n");
+			printf("option name Move Overhead type spin default 50 min 0 max 5000\n");
+			printf("option name Clear Hash type button\n");
 			printf("uciok\n");
 		} else if (cmd == "isready") {
 			printf("readyok\n");
