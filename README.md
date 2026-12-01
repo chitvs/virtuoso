@@ -5,12 +5,10 @@
   </picture>
 </h1>
 
-<p align="center">
+<p>
   <img src="https://img.shields.io/badge/C%2B%2B17-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++17" />
   <img src="https://img.shields.io/badge/UCI-111111?style=for-the-badge" alt="UCI" />
 </p>
-
----
 
 virtuoso is a UCI chess engine written from scratch in C++.
 
