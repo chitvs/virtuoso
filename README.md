@@ -26,6 +26,7 @@ Usage:
 ./virtuoso                          # print the starting position
 ./virtuoso "<fen>"                  # print a position
 ./virtuoso perft <depth> ["<fen>"]  # perft divide on a position
+./virtuoso go <depth> ["<fen>"]     # search and print the best move
 ./virtuoso test                     # perft test suite
 ```
 
@@ -36,4 +37,6 @@ Usage:
 - `src/movegen.h`, `src/movegen.cpp`: pseudo legal move generation and attack detection
 - `src/makemove.h`, `src/makemove.cpp`: make and unmake moves
 - `src/perft.h`, `src/perft.cpp`: perft, perft divide and the test suite
+- `src/eval.h`, `src/eval.cpp`: material and piece-square tables
+- `src/search.h`, `src/search.cpp`: negamax alpha-beta, quiescence, iterative deepening
 - `src/main.cpp`: entry point

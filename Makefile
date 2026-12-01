@@ -1,5 +1,8 @@
 # virtuoso
 
+# the NixOS gcc wrapper drops -march=native unless this is 0
+export NIX_ENFORCE_NO_NATIVE = 0
+
 CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -march=native
 DEBUGFLAGS = -std=c++17 -Wall -Wextra -O0 -g -fsanitize=address,undefined
