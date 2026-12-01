@@ -20,7 +20,9 @@
  *
  * Iterative deepening: search depth 1, then 2, then 3... The best line
  * of each iteration is searched first in the next one, so the total is
- * usually faster than a direct search at the final depth.
+ * usually faster than a direct search at the final depth. It also gives
+ * us a move ready at any time: when the time runs out we play the best
+ * move of the last completed iteration.
  *
  * references: https://chessprogramming.org/Negamax
  *             https://chessprogramming.org/Alpha-Beta
@@ -39,8 +41,27 @@
 #include <cinttypes>
 #include <cstdio>
 
+std::atomic<bool> stop_search(false);
+
 static int      ply;   // distance from the root
 static uint64_t nodes;
+
+static std::chrono::steady_clock::time_point start_time;
+static int64_t time_limit; // ms, -1 if none
+
+static int64_t elapsed_ms() {
+	auto elapsed = std::chrono::steady_clock::now() - start_time;
+	return std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+}
+
+/*
+ * Checking the clock is slow compared to searching a node, so we only
+ * do it every 2048 nodes.
+ */
+static void check_time() {
+	if ((nodes & 2047) == 0 && time_limit >= 0 && elapsed_ms() >= time_limit)
+		stop_search = true;
+}
 
 /*
  * Triangular PV table
@@ -108,6 +129,10 @@ static int quiescence(int alpha, int beta) {
 	nodes++;
 	pv_length[ply] = ply;
 
+	check_time();
+	if (stop_search)
+		return 0;
+
 	int stand_pat = evaluate();
 	if (ply >= MAX_PLY - 1)
 		return stand_pat;
@@ -138,6 +163,10 @@ static int quiescence(int alpha, int beta) {
 		ply--;
 		unmake_move();
 
+		// the result of an interrupted search is meaningless
+		if (stop_search)
+			return 0;
+
 		if (score >= beta)
 			return beta;
 		if (score > alpha)
@@ -166,6 +195,10 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 
 	nodes++;
 
+	check_time();
+	if (stop_search)
+		return 0;
+
 	// check extension: never stop the search while in check
 	bool check = in_check(side);
 	if (check)
@@ -192,6 +225,9 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 		ply--;
 		unmake_move();
 
+		if (stop_search)
+			return 0;
+
 		if (score >= beta)
 			return beta;
 
@@ -214,7 +250,10 @@ static int negamax(int depth, int alpha, int beta, bool on_pv) {
 	return alpha;
 }
 
-static void print_info(int depth, int score, double secs) {
+static void print_info(int depth, int score) {
+	auto elapsed = std::chrono::steady_clock::now() - start_time;
+	int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
+
 	printf("info depth %d score ", depth);
 
 	if (score > MATE - MAX_PLY)
@@ -224,8 +263,8 @@ static void print_info(int depth, int score, double secs) {
 	else
 		printf("cp %d", score);
 
-	printf(" nodes %" PRIu64 " time %d nps %.0f pv",
-		nodes, (int)(secs * 1000), secs > 0 ? nodes / secs : 0.0);
+	printf(" nodes %" PRIu64 " time %" PRId64 " nps %" PRIu64 " pv",
+		nodes, us / 1000, us > 0 ? nodes * 1000000 / us : 0);
 
 	char buf[6];
 	for (int i = 0; i < pv_length[0]; i++) {
@@ -236,19 +275,43 @@ static void print_info(int depth, int score, double secs) {
 	fflush(stdout);
 }
 
-Move search_position(int depth) {
-	auto start = std::chrono::steady_clock::now();
+// first legal move of the position, NO_MOVE if there is none
+static Move first_legal_move() {
+	MoveList list;
+	generate_moves(list);
+	for (int i = 0; i < list.count; i++) {
+		if (make_move(list.moves[i])) {
+			unmake_move();
+			return list.moves[i];
+		}
+	}
+	return NO_MOVE;
+}
+
+Move search_position(const SearchLimits &limits) {
+	start_time = std::chrono::steady_clock::now();
+	time_limit = limits.time_ms;
+	stop_search = false;
 
 	nodes = 0;
 	ply = 0;
 	prev_pv_length = 0;
-	Move best = NO_MOVE;
 
+	// something to play even if we are stopped before depth 1 finishes
+	Move best = first_legal_move();
+
+	int depth = limits.depth;
+	if (depth < 1)
+		depth = 1;
 	if (depth > MAX_PLY - 1)
 		depth = MAX_PLY - 1;
 
-	for (int d = 1; d <= depth; d++) {
+	for (int d = 1; d <= depth && best != NO_MOVE; d++) {
 		int score = negamax(d, -INF, INF, true);
+
+		// an interrupted iteration is incomplete, keep the previous result
+		if (stop_search)
+			break;
 
 		// keep this iteration's line to order the next one
 		prev_pv_length = pv_length[0];
@@ -258,8 +321,16 @@ Move search_position(int depth) {
 		if (pv_length[0] > 0)
 			best = pv_table[0][0];
 
-		auto elapsed = std::chrono::steady_clock::now() - start;
-		print_info(d, score, std::chrono::duration<double>(elapsed).count());
+		print_info(d, score);
+
+		// a mate was found, searching deeper cannot improve it
+		if (score > MATE - MAX_PLY || score < -MATE + MAX_PLY)
+			break;
+
+		// each iteration takes several times longer than the previous one:
+		// if half of the time is gone, the next one would not finish
+		if (time_limit >= 0 && elapsed_ms() >= time_limit / 2)
+			break;
 	}
 
 	char buf[6];

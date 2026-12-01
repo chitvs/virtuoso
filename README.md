@@ -23,12 +23,15 @@ make clean    # remove the build output
 Usage:
 
 ```sh
-./virtuoso                          # print the starting position
-./virtuoso "<fen>"                  # print a position
+./virtuoso                          # UCI mode, for GUIs like Cute Chess
+./virtuoso print ["<fen>"]          # print a position
 ./virtuoso perft <depth> ["<fen>"]  # perft divide on a position
 ./virtuoso go <depth> ["<fen>"]     # search and print the best move
 ./virtuoso test                     # perft test suite
 ```
+
+In UCI mode, besides the standard commands, `d` prints the board and
+`go perft <depth>` runs perft divide.
 
 ## Source layout
 
@@ -39,4 +42,5 @@ Usage:
 - `src/perft.h`, `src/perft.cpp`: perft, perft divide and the test suite
 - `src/eval.h`, `src/eval.cpp`: material and piece-square tables
 - `src/search.h`, `src/search.cpp`: negamax alpha-beta, quiescence, iterative deepening
+- `src/uci.h`, `src/uci.cpp`: UCI protocol and time management
 - `src/main.cpp`: entry point

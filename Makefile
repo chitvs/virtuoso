@@ -4,8 +4,8 @@
 export NIX_ENFORCE_NO_NATIVE = 0
 
 CXX      ?= g++
-CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -march=native
-DEBUGFLAGS = -std=c++17 -Wall -Wextra -O0 -g -fsanitize=address,undefined
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -march=native -pthread
+DEBUGFLAGS = -std=c++17 -Wall -Wextra -O0 -g -pthread -fsanitize=address,undefined
 
 SRC = $(wildcard src/*.cpp)
 OBJ = $(SRC:src/%.cpp=build/%.o)
