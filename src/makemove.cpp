@@ -13,6 +13,7 @@
 #include "makemove.h"
 #include "movegen.h"
 #include "board.h"
+#include "zobrist.h"
 
 /*
  * Castling rights masks
@@ -49,30 +50,46 @@ bool make_move(Move m) {
 	u.castling = castling;
 	u.ep       = ep;
 	u.halfmove = halfmove;
+	u.hash     = hash_key;
+
+	// remove the old en passant and castling keys, the new ones are
+	// added back at the end, once we know them
+	if (ep != NO_SQ)
+		hash_key ^= ep_keys[file_of(ep)];
+	hash_key ^= castle_keys[castling];
 
 	// remove the captured piece
 	if (flags == EP_CAPTURE) {
 		int victim = ep_victim_square(to, side);
 		u.captured    = board[victim];
 		board[victim] = EMPTY;
+		hash_key ^= piece_keys[u.captured][victim];
 	} else {
 		u.captured = board[to];
+		if (u.captured != EMPTY)
+			hash_key ^= piece_keys[u.captured][to];
 	}
 
 	// move the piece, replacing it if it promotes
-	board[to]   = is_promotion(m) ? make_piece(side, promotion_type(m)) : piece;
+	int placed  = is_promotion(m) ? make_piece(side, promotion_type(m)) : piece;
+	board[to]   = placed;
 	board[from] = EMPTY;
+	hash_key ^= piece_keys[piece][from] ^ piece_keys[placed][to];
 
 	if (type_of(piece) == KING)
 		king_sq[side] = to;
 
 	// castling also moves the rook
 	if (flags == KING_CASTLE) {
-		board[to - 1] = board[to + 1];
+		int rook = board[to + 1];
+		board[to - 1] = rook;
 		board[to + 1] = EMPTY;
+		hash_key ^= piece_keys[rook][to + 1] ^ piece_keys[rook][to - 1];
 	} else if (flags == QUEEN_CASTLE) {
-		board[to + 1] = board[to - 2];
+		int rook = board[to - 2];
+		board[to + 1] = rook;
 		board[to - 2] = EMPTY;
+		hash_key ^= piece_keys[rook][to - 2] ^ piece_keys[rook][to + 1];
 	}
 
 	// update the game state
@@ -88,6 +105,11 @@ bool make_move(Move m) {
 		fullmove++;
 
 	side ^= 1;
+
+	if (ep != NO_SQ)
+		hash_key ^= ep_keys[file_of(ep)];
+	hash_key ^= castle_keys[castling];
+	hash_key ^= side_key;
 
 	// reject the move if it left our own king in check
 	if (in_check(side ^ 1)) {
@@ -136,4 +158,5 @@ void unmake_move() {
 	castling = u.castling;
 	ep       = u.ep;
 	halfmove = u.halfmove;
+	hash_key = u.hash;
 }

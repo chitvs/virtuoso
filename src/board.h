@@ -80,6 +80,8 @@ extern int ep;       // en passant square, NO_SQ if none
 extern int halfmove; // 50 move rule counter
 extern int fullmove; // full move number
 
+extern uint64_t hash_key; // Zobrist key of the current position
+
 // king position for each color, so we don't search the board for it
 // every time we need to know if a king is in check
 extern int king_sq[2];
@@ -96,6 +98,7 @@ struct Undo {
 	int      castling;
 	int      ep;
 	int      halfmove;
+	uint64_t hash; // key of the position before the move
 };
 
 #define MAX_GAME_PLY 1024
@@ -132,6 +135,10 @@ inline int square_at(int file, int rank) {
 void parse_fen(const char *fen);
 void init_board();
 void print_board();
+
+// true if the current position already occurred since the last
+// irreversible move (pawn move or capture)
+bool is_repetition();
 
 // writes the square name (e.g. "e4") into buf, which needs room for 3 chars
 void square_name(int sq, char *buf);

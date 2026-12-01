@@ -28,6 +28,7 @@
  */
 
 #include "board.h"
+#include "zobrist.h"
 
 #include <cstdio>
 #include <cstring>
@@ -39,6 +40,8 @@ int castling;
 int ep;
 int halfmove;
 int fullmove;
+
+uint64_t hash_key;
 
 int king_sq[2];
 
@@ -122,6 +125,30 @@ void parse_fen(const char *fen) {
 	}
 
 	hist_ply = 0;
+	hash_key = compute_hash();
+}
+
+/*
+ * Repetition detection
+ *
+ * history[i].hash is the key of the position before move i, so the
+ * positions with the same side to move as now are at hist_ply - 2,
+ * hist_ply - 4 and so on. We stop at the last pawn move or capture
+ * (halfmove plies ago), since no position before it can come back.
+ *
+ * Inside the search a single repetition already counts as a draw: if
+ * repeating was the best idea once, it will be the best idea again.
+ */
+bool is_repetition() {
+	int stop = hist_ply - halfmove;
+	if (stop < 0)
+		stop = 0;
+
+	for (int i = hist_ply - 2; i >= stop; i -= 2)
+		if (history[i].hash == hash_key)
+			return true;
+
+	return false;
 }
 
 /*
@@ -147,9 +174,10 @@ void print_board() {
 	if (ep != NO_SQ)
 		square_name(ep, ep_name);
 
-	printf("side: %s  castling: %c%c%c%c  ep: %s  halfmove: %d  fullmove: %d\n",
+	printf("side: %s  castling: %c%c%c%c  ep: %s  halfmove: %d  fullmove: %d\n"
+	       "key:  %016llx\n",
 		side == WHITE ? "white" : "black",
 		castling & WKS ? 'K' : '-', castling & WQS ? 'Q' : '-',
 		castling & BKS ? 'k' : '-', castling & BQS ? 'q' : '-',
-		ep_name, halfmove, fullmove);
+		ep_name, halfmove, fullmove, (unsigned long long)hash_key);
 }
