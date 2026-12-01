@@ -28,6 +28,7 @@
  */
 
 #include <cstdio>
+#include <cstring>
 
 /*
  * Pieces
@@ -90,26 +91,77 @@ inline bool is_empty(int sq) { return board[sq] == EMPTY; }
 const char piece_char[] = "PpRrNnBbKkQq.";
 
 /*
- * Set up the starting position
+ * Parse a FEN string and set up the board and the game state
+ *
+ * A FEN string has six space separated fields: the piece placement
+ * (from rank 8 to rank 1, file a to file h), the side to move, the
+ * castling rights, the en passant square, the halfmove clock and the
+ * fullmove number.
+ *
+ * reference: https://chessprogramming.org/Forsyth-Edwards_Notation
  */
-void init_board() {
-	const int back[8] = { WR, WN, WB, WQ, WK, WB, WN, WR };
-
+void parse_fen(const char *fen) {
 	for (int sq = 0; sq < 64; sq++)
 		board[sq] = EMPTY;
 
-	for (int f = 0; f < 8; f++) {
-		board[f]      = back[f] + 1; // black piece = white piece + 1
-		board[8 + f]  = BP;
-		board[48 + f] = WP;
-		board[56 + f] = back[f];
+	// piece placement: the FEN order matches our square order (a8 = 0)
+	int sq = 0;
+	while (*fen && *fen != ' ') {
+		char c = *fen;
+		if (c == '/') {
+			// next rank, nothing to do: sq already points to its first square
+		} else if (c >= '1' && c <= '8') {
+			sq += c - '0'; // skip empty squares
+		} else {
+			// the index of the letter in piece_char is the Piece value
+			const char *found = strchr(piece_char, c);
+			if (found && c != '.' && sq < 64)
+				board[sq++] = (int)(found - piece_char);
+		}
+		fen++;
 	}
+	if (*fen) fen++; // skip the space
 
-	side     = WHITE;
-	castling = WKS | WQS | BKS | BQS;
-	ep       = -1;
+	// side to move
+	side = (*fen == 'b') ? BLACK : WHITE;
+	fen++;
+	if (*fen) fen++;
+
+	// castling rights
+	castling = 0;
+	while (*fen && *fen != ' ') {
+		switch (*fen) {
+		case 'K': castling |= WKS; break;
+		case 'Q': castling |= WQS; break;
+		case 'k': castling |= BKS; break;
+		case 'q': castling |= BQS; break;
+		}
+		fen++;
+	}
+	if (*fen) fen++;
+
+	// en passant square
+	ep = -1;
+	if (*fen >= 'a' && *fen <= 'h') {
+		int file = fen[0] - 'a';
+		int rank = fen[1] - '0';
+		ep = (8 - rank) * 8 + file;
+	}
+	while (*fen && *fen != ' ') fen++;
+
+	// move counters, optional in many FEN strings
 	halfmove = 0;
 	fullmove = 1;
+	sscanf(fen, "%d %d", &halfmove, &fullmove);
+}
+
+#define START_FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+/*
+ * Set up the starting position
+ */
+void init_board() {
+	parse_fen(START_FEN);
 }
 
 /*
@@ -124,14 +176,19 @@ void print_board() {
 	}
 	printf("\n   a b c d e f g h\n\n");
 
-	printf("side: %s  castling: %c%c%c%c  ep: %d\n",
+	printf("side: %s  castling: %c%c%c%c  ep: %d  halfmove: %d  fullmove: %d\n",
 		side == WHITE ? "white" : "black",
 		castling & WKS ? 'K' : '-', castling & WQS ? 'Q' : '-',
 		castling & BKS ? 'k' : '-', castling & BQS ? 'q' : '-',
-		ep);
+		ep, halfmove, fullmove);
 }
 
-int main() {
-	init_board();
+int main(int argc, char **argv) {
+	// usage: ./virtuoso ["<fen>"]
+	if (argc > 1)
+		parse_fen(argv[1]);
+	else
+		init_board();
+
 	print_board();
 }
