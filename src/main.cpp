@@ -9,18 +9,24 @@
  *   ./virtuoso perft <depth> ["<fen>"] perft divide on a position
  *   ./virtuoso go <depth> ["<fen>"]    search a position and print the best move
  *   ./virtuoso test                    run the perft test suite
+ *   ./virtuoso bench [depth]           search a fixed set of positions
  */
 
 #include "board.h"
 #include "perft.h"
 #include "search.h"
 #include "uci.h"
+#include "tt.h"
+#include "zobrist.h"
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 int main(int argc, char **argv) {
+	init_zobrist();
+	tt_resize(64);
+
 	if (argc == 1) {
 		uci_loop();
 		return 0;
@@ -30,6 +36,11 @@ int main(int argc, char **argv) {
 
 	if (strcmp(cmd, "test") == 0)
 		return perft_test() ? 0 : 1;
+
+	if (strcmp(cmd, "bench") == 0) {
+		bench(argc > 2 ? atoi(argv[2]) : 8);
+		return 0;
+	}
 
 	if (strcmp(cmd, "print") == 0) {
 		parse_fen(argc > 2 ? argv[2] : START_FEN);

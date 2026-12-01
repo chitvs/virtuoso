@@ -22,10 +22,12 @@
  *
  * depth:   maximum depth, MAX_PLY - 1 if there is no limit
  * time_ms: time available for this move, -1 if there is no limit
+ * quiet:   print nothing, used by bench
  */
 struct SearchLimits {
 	int     depth   = MAX_PLY - 1;
 	int64_t time_ms = -1;
+	bool    quiet   = false; // print nothing, used by bench
 };
 
 /*
@@ -39,3 +41,6 @@ extern std::atomic<bool> stop_search;
  * info line per iteration and "bestmove" at the end. Returns the best move.
  */
 Move search_position(const SearchLimits &limits);
+
+// search a fixed set of positions and print node count and speed
+void bench(int depth);

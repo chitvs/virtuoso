@@ -16,7 +16,9 @@
  *      [movetime <ms>] [depth <n>] [infinite]
  *   go perft <depth>
  *   stop
+ *   setoption name Hash value <mb>
  *   d (not UCI, prints the board)
+ *   bench [depth] (not UCI, see search.h)
  */
 
 #include "uci.h"
@@ -25,6 +27,7 @@
 #include "movegen.h"
 #include "perft.h"
 #include "search.h"
+#include "tt.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -151,6 +154,19 @@ static void uci_go(std::istringstream &in) {
 	search_thread = std::thread(search_position, limits);
 }
 
+// setoption name <name> value <value>
+static void uci_setoption(std::istringstream &in) {
+	std::string token, name, value;
+
+	in >> token; // "name"
+	while (in >> token && token != "value")
+		name += (name.empty() ? "" : " ") + token;
+	in >> value;
+
+	if (name == "Hash" && !value.empty())
+		tt_resize(std::stoi(value));
+}
+
 void uci_loop() {
 	// line buffering, so the GUI gets every line as soon as it is printed
 	// even when stdout is a pipe
@@ -167,12 +183,17 @@ void uci_loop() {
 		if (cmd == "uci") {
 			printf("id name virtuoso\n");
 			printf("id author Alessandro Chitarrini\n");
+			printf("option name Hash type spin default 64 min 1 max 4096\n");
 			printf("uciok\n");
 		} else if (cmd == "isready") {
 			printf("readyok\n");
 		} else if (cmd == "ucinewgame") {
 			stop_and_wait();
+			tt_clear();
 			parse_fen(START_FEN);
+		} else if (cmd == "setoption") {
+			stop_and_wait();
+			uci_setoption(in);
 		} else if (cmd == "position") {
 			stop_and_wait();
 			uci_position(in);
@@ -186,6 +207,12 @@ void uci_loop() {
 		} else if (cmd == "d") {
 			stop_and_wait();
 			print_board();
+		} else if (cmd == "bench") {
+			stop_and_wait();
+			int depth = 8;
+			in >> depth;
+			bench(depth);
+			parse_fen(START_FEN);
 		}
 	}
 

@@ -28,10 +28,12 @@ Usage:
 ./virtuoso perft <depth> ["<fen>"]  # perft divide on a position
 ./virtuoso go <depth> ["<fen>"]     # search and print the best move
 ./virtuoso test                     # perft test suite
+./virtuoso bench [depth]            # search a fixed set of positions, prints nodes and nps
 ```
 
-In UCI mode, besides the standard commands, `d` prints the board and
-`go perft <depth>` runs perft divide.
+In UCI mode, besides the standard commands, `d` prints the board,
+`go perft <depth>` runs perft divide and `bench [depth]` runs the bench.
+The `Hash` option sets the transposition table size in MB (default 64).
 
 ## Source layout
 
@@ -41,6 +43,8 @@ In UCI mode, besides the standard commands, `d` prints the board and
 - `src/makemove.h`, `src/makemove.cpp`: make and unmake moves
 - `src/perft.h`, `src/perft.cpp`: perft, perft divide and the test suite
 - `src/eval.h`, `src/eval.cpp`: material and piece-square tables
-- `src/search.h`, `src/search.cpp`: negamax alpha-beta, quiescence, iterative deepening
+- `src/search.h`, `src/search.cpp`: negamax alpha-beta, quiescence, iterative deepening, bench
+- `src/zobrist.h`, `src/zobrist.cpp`: Zobrist keys for hashing positions
+- `src/tt.h`, `src/tt.cpp`: transposition table
 - `src/uci.h`, `src/uci.cpp`: UCI protocol and time management
 - `src/main.cpp`: entry point
