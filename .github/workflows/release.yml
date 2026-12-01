@@ -1,0 +1,27 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:   # also runnable by hand, on an existing tag
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          make CXXFLAGS="-std=c++17 -Wall -Wextra -O2 -pthread -static" EXE=virtuoso-linux-x86_64
+          ./virtuoso-linux-x86_64 test
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" virtuoso-linux-x86_64 \
+            --title "virtuoso $GITHUB_REF_NAME" --generate-notes
