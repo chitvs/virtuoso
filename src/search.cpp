@@ -33,6 +33,15 @@
  * out best, so they are searched less deep. If one surprises us, it is
  * searched again at full depth.
  *
+ * Pruning near the leaves: when the static evaluation is far above beta
+ * (reverse futility) or far below alpha (futility), a shallow search
+ * is very unlikely to change the verdict, so we cut or skip quiet moves.
+ * Late move pruning skips the last quiet moves of shallow nodes.
+ *
+ * Aspiration windows: from depth 5 the root is searched with a narrow
+ * window around the previous score, which cuts more; if the score falls
+ * outside it, the window is widened and the depth searched again.
+ *
  * Iterative deepening: search depth 1, then 2, then 3... The best line
  * of each iteration is searched first in the next one, so the total is
  * usually faster than a direct search at the final depth. It also gives
@@ -49,6 +58,9 @@
  *             https://chessprogramming.org/Late_Move_Reductions
  *             https://chessprogramming.org/Killer_Heuristic
  *             https://chessprogramming.org/History_Heuristic
+ *             https://chessprogramming.org/Futility_Pruning
+ *             https://chessprogramming.org/Reverse_Futility_Pruning
+ *             https://chessprogramming.org/Aspiration_Windows
  */
 
 #include "search.h"
@@ -56,6 +68,7 @@
 #include "eval.h"
 #include "makemove.h"
 #include "movegen.h"
+#include "see.h"
 #include "tt.h"
 
 #include <algorithm>
@@ -130,13 +143,27 @@ static void update_quiet_stats(Move m, int depth) {
 }
 
 /*
+ * True if the capture does not lose material. Taking a piece worth at
+ * least as much as the capturer can never lose, so SEE, which is much
+ * slower, is only needed for the other captures.
+ */
+static bool good_capture(Move m) {
+	int attacker = type_of(board[move_from(m)]);
+	int victim   = (move_flags(m) == EP_CAPTURE) ? PAWN : type_of(board[move_to(m)]);
+	if (attacker != KING && piece_value[victim] >= piece_value[attacker])
+		return true;
+	return see(m) >= 0;
+}
+
+/*
  * Move ordering
  *
  * Every move gets a score and the loop always picks the highest one left:
- * the previous best line, the transposition table move, captures by
- * MVV-LVA (most valuable victim, least valuable attacker: pawn takes
- * queen before queen takes pawn), promotions, killer moves, and finally
- * the other quiet moves by their history score.
+ * the previous best line, the transposition table move, captures that do
+ * not lose material by MVV-LVA (most valuable victim, least valuable
+ * attacker: pawn takes queen before queen takes pawn), promotions,
+ * killer moves, the other quiet moves by their history score, and last
+ * the captures that SEE says lose material.
  */
 static int score_move(Move m, Move pv_move, Move tt_move) {
 	if (m == pv_move)
@@ -148,7 +175,8 @@ static int score_move(Move m, Move pv_move, Move tt_move) {
 		int attacker = type_of(board[move_from(m)]);
 		int victim   = (move_flags(m) == EP_CAPTURE) ? PAWN
 		                                             : type_of(board[move_to(m)]);
-		return 1000000 + 10 * piece_value[victim] - piece_value[attacker];
+		int mvv_lva = 10 * piece_value[victim] - piece_value[attacker];
+		return good_capture(m) ? 1000000 + mvv_lva : -1000000 + mvv_lva;
 	}
 
 	if (is_promotion(m))
@@ -212,6 +240,9 @@ static int quiescence(int alpha, int beta) {
 		Move m = list.moves[i];
 
 		if (!is_capture(m))
+			continue;
+		// a capture that loses material will not raise a quiet position
+		if (!good_capture(m))
 			continue;
 		if (!make_move(m))
 			continue;
@@ -311,9 +342,18 @@ static int negamax(int depth, int alpha, int beta, bool on_pv, bool allow_null) 
 		}
 	}
 
+	int static_eval = check ? -INF : evaluate();
+	bool mate_bounds = std::abs(alpha) >= MATE - MAX_PLY || std::abs(beta) >= MATE - MAX_PLY;
+
+	// reverse futility: so far above beta that a shallow search will not
+	// bring it back down
+	if (!pv_node && !check && !mate_bounds && depth <= 6 &&
+	    static_eval - 80 * depth >= beta)
+		return beta;
+
 	// null move pruning
 	if (!pv_node && !check && allow_null && depth >= 3 &&
-	    has_non_pawn_material(side) && evaluate() >= beta) {
+	    has_non_pawn_material(side) && static_eval >= beta) {
 		int r = 3 + depth / 6;
 
 		make_null_move();
@@ -338,7 +378,14 @@ static int negamax(int depth, int alpha, int beta, bool on_pv, bool allow_null) 
 	int scores[256];
 	score_moves(list, scores, pv_move, tt_move);
 
+	// futility: at the last plies, quiet moves cannot lift a position this
+	// far below alpha
+	static const int futility_margin[4] = { 0, 120, 220, 320 };
+	bool futile = !pv_node && !check && !mate_bounds && depth <= 3 &&
+	              static_eval + futility_margin[depth] <= alpha;
+
 	int legal = 0;
+	int quiets_searched = 0;
 	for (int i = 0; i < list.count; i++) {
 		pick_move(list, scores, i);
 		Move m = list.moves[i];
@@ -351,6 +398,17 @@ static int negamax(int depth, int alpha, int beta, bool on_pv, bool allow_null) 
 		legal++;
 
 		bool gives_check = in_check(side);
+
+		// skip quiet moves that cannot matter: futile ones, and late ones
+		// at shallow depth (late move pruning). Moves that give check are
+		// always searched.
+		if (legal > 1 && quiet_move && !gives_check && !check && !pv_node &&
+		    (futile || (depth <= 4 && quiets_searched >= 3 + depth * depth))) {
+			unmake_move();
+			continue;
+		}
+		if (quiet_move)
+			quiets_searched++;
 
 		ply++;
 		int score;
@@ -485,8 +543,29 @@ Move search_position(const SearchLimits &limits) {
 	if (depth > MAX_PLY - 1)
 		depth = MAX_PLY - 1;
 
+	int score = 0;
 	for (int d = 1; d <= depth && best != NO_MOVE; d++) {
-		int score = negamax(d, -INF, INF, true, false);
+		// aspiration window around the previous score, widened on failure
+		int delta = 25;
+		int alpha = -INF, beta = INF;
+		if (d >= 5) {
+			alpha = std::max(score - delta, -INF);
+			beta  = std::min(score + delta, INF);
+		}
+		for (;;) {
+			score = negamax(d, alpha, beta, true, false);
+			if (stop_search)
+				break;
+			if (score <= alpha)
+				alpha = std::max(alpha - delta, -INF);
+			else if (score >= beta)
+				beta = std::min(beta + delta, INF);
+			else
+				break;
+			delta *= 2;
+			if (delta > 800)
+				alpha = -INF, beta = INF;
+		}
 
 		// an interrupted iteration is incomplete, keep the previous result
 		if (stop_search)

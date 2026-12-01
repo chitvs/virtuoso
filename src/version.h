@@ -8,5 +8,5 @@
 #pragma once
 
 #define ENGINE_NAME    "virtuoso"
-#define ENGINE_VERSION "0.1.0"
+#define ENGINE_VERSION "0.2.0"
 #define ENGINE_AUTHOR  "Alessandro Chitarrini"
