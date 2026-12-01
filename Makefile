@@ -1,0 +1,38 @@
+# virtuoso
+
+CXX      ?= g++
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -march=native
+DEBUGFLAGS = -std=c++17 -Wall -Wextra -O0 -g -fsanitize=address,undefined
+
+SRC = $(wildcard src/*.cpp)
+OBJ = $(SRC:src/%.cpp=build/%.o)
+DEP = $(OBJ:.o=.d)
+
+BIN = virtuoso
+
+.PHONY: all debug run clean
+
+all: $(BIN)
+
+$(BIN): $(OBJ)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+# -MMD -MP generate the header dependencies, so changing a .h rebuilds
+# the files that include it
+build/%.o: src/%.cpp | build
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+build:
+	mkdir -p build
+
+# slow build with sanitizers, useful to catch out of bounds and similar bugs
+debug: CXXFLAGS = $(DEBUGFLAGS)
+debug: clean $(BIN)
+
+run: $(BIN)
+	./$(BIN)
+
+clean:
+	rm -rf build $(BIN)
+
+-include $(DEP)
